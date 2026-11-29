@@ -5,6 +5,7 @@ import uuid
 import json
 from .config.settings import AppSettings, OperationResult
 from .core.models import ScanResult, ScanError, ChangeRecord, FileSnapshot, BaselineData, scan_result_to_dict
+from .alerts import notify_scan
 from .history import record_scan
 from .core.scanner import scan_directory
 from typing import Callable
@@ -22,6 +23,17 @@ def _audit(settings: AppSettings, event: str, scan_id, payload: dict) -> None:
     except Exception:
         pass  # a broken audit log must not hide the original result
 from .integrations.severity import apply_severity
+
+
+def _alert(settings: AppSettings, result: ScanResult) -> None:
+    try:
+        for outcome in notify_scan(settings, result):
+            _audit(
+                settings, "ALERT_SENT" if outcome["success"] else "ALERT_FAILED", result.scan_id,
+                {"channel": outcome["channel"], "code": outcome["code"]},
+            )
+    except Exception:
+        pass  # alerting is best effort; it must never break a scan
 
 
 def _record_history(settings: AppSettings, result: ScanResult) -> None:
@@ -93,6 +105,7 @@ def verify(root: Path, settings: AppSettings, progress=None, cancel=None) -> Sca
         bad = _make_error_result(root, "BASELINE_INVALID", "baseline could not be verified")
         _audit(settings, "BASELINE_REJECTED", bad.scan_id, {"reason": "BASELINE_INVALID"})
         _record_history(settings, bad)
+        _alert(settings, bad)
         return bad
     snapshots, errors = _scan(root, settings, progress, cancel)
     result = compare_snapshots(baseline, snapshots, errors)
@@ -105,6 +118,7 @@ def verify(root: Path, settings: AppSettings, progress=None, cancel=None) -> Sca
         "VERIFY_COMPLETED", sid, {"status": result.status, "change_count": len(result.changes)},
     )
     _record_history(settings, result)
+    _alert(settings, result)
     return result
 
 

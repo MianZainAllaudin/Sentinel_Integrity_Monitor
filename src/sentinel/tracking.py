@@ -50,7 +50,10 @@ def settings_for_root(settings: Any, root: Path) -> Any:
     """
     state_dir = state_dir_for(settings.state_dir, root)
     state_dir.mkdir(parents=True, exist_ok=True)
-    return dataclasses.replace(settings, state_dir=state_dir, baseline_path=None, audit_log_path=None)
+    return dataclasses.replace(
+        settings, state_dir=state_dir, baseline_path=None, audit_log_path=None,
+        alert_base_dir=Path(settings.state_dir),
+    )
 
 
 def _registry_path(base_state_dir: Path) -> Path:

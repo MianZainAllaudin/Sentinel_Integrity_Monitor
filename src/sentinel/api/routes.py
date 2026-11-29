@@ -1,10 +1,11 @@
 from typing import Optional
 from fastapi import APIRouter, HTTPException
 from .fs_browse import BrowseError, list_directory
-from .schemas import ScanStartRequest, ScanAcceptRequest, HealthResponse, JobStartRequest, EstimateRequest, IgnoreRulesRequest
+from .schemas import ScanStartRequest, ScanAcceptRequest, HealthResponse, JobStartRequest, EstimateRequest, IgnoreRulesRequest, AlertSettingsRequest, AlertTestRequest
 from .services import (
     start_scan, accept_changes, get_status, init_baseline, list_scans as svc_list_scans,
     get_scan_by_id, clear_scans, list_folders, untrack,
+    get_alert_settings, save_alert_settings, send_test, check_now,
     estimate_folder, add_ignore, start_job, list_jobs, get_job, cancel_job, clear_jobs,
 )
 
@@ -134,3 +135,29 @@ def ignore_rules_endpoint(body: IgnoreRulesRequest):
     if not result.get("success", False):
         raise HTTPException(status_code=400, detail=result.get("error", {}))
     return result
+
+
+@router.get("/alerts")
+def alerts_get():
+    return get_alert_settings()
+
+
+@router.put("/alerts")
+def alerts_put(body: AlertSettingsRequest):
+    result = save_alert_settings(body.discord_url, body.slack_url, body.poll_minutes)
+    if not result.get("success", False):
+        raise HTTPException(status_code=400, detail=result.get("error", {}))
+    return result
+
+
+@router.post("/alerts/test")
+def alerts_test(body: AlertTestRequest):
+    result = send_test(body.channel)
+    if not result.get("success", False):
+        raise HTTPException(status_code=400, detail=result.get("error", {}))
+    return result
+
+
+@router.post("/alerts/check-now")
+def alerts_check_now():
+    return check_now()

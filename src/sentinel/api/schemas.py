@@ -6,6 +6,16 @@ class ScanStartRequest(BaseModel):
     root_path: str
 
 
+class AlertSettingsRequest(BaseModel):
+    discord_url: Optional[str] = None
+    slack_url: Optional[str] = None
+    poll_minutes: Optional[int] = None
+
+
+class AlertTestRequest(BaseModel):
+    channel: str
+
+
 class EstimateRequest(BaseModel):
     root_path: str
     subpath: str = ""

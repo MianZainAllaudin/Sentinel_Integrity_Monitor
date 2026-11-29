@@ -14,6 +14,7 @@ class AppSettings:
     ignore_file: Optional[Path] = None
     hash_chunk_size: int = 1048576
     default_ignores: bool = True
+    alert_base_dir: Optional[Path] = None
     webhook_provider: Optional[str] = None
     webhook_url: Optional[str] = None
 

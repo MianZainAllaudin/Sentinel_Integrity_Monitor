@@ -4,7 +4,8 @@ from .. import history, tracking
 from ..application import initialize, verify, accept
 from ..core.estimate import assess_estimate, estimate_directory
 from ..core.ignore_edit import IgnoreEditError, add_ignore_rules
-from .. import jobs
+from .. import alerts, jobs
+from .poller import next_cycle_iso, poller
 from ..config.settings import load_settings
 from ..core.models import ScanResult
 from ..security.audit_log import append_audit_event
@@ -138,6 +139,41 @@ def cancel_job(job_id: str) -> Optional[dict]:
 
 def clear_jobs() -> dict:
     return {"success": True, "data": {"removed": jobs.manager.clear_finished()}}
+
+
+# ---- alerts ----------------------------------------------------------------
+
+def get_alert_settings() -> dict:
+    base = load_settings().state_dir
+    data = alerts.public_view(base)
+    data["poll_running"] = poller.running
+    data["last_cycle_at"] = poller.last_cycle_at
+    data["next_cycle_at"] = next_cycle_iso(base)
+    return {"success": True, "data": data}
+
+
+def save_alert_settings(discord_url, slack_url, poll_minutes) -> dict:
+    base = load_settings().state_dir
+    try:
+        alerts.save_config(base, discord_url, slack_url, poll_minutes)
+    except ValueError as exc:
+        return _error("INVALID_ALERT_SETTINGS", str(exc))
+    except OSError as exc:
+        return _error("ALERT_SETTINGS_WRITE_FAILED", f"Could not save alert settings: {exc}")
+    return get_alert_settings()
+
+
+def send_test(channel: str) -> dict:
+    if channel not in ("discord", "slack"):
+        return _error("INVALID_REQUEST", "channel must be 'discord' or 'slack'")
+    outcome = alerts.send_test(load_settings().state_dir, channel)
+    if not outcome["success"]:
+        return _error(outcome["code"], outcome["message"])
+    return {"success": True, "data": {"message": outcome["message"]}}
+
+
+def check_now() -> dict:
+    return {"success": True, "data": {"jobs_started": poller.run_cycle()}}
 
 
 def _find_scan(base_state_dir: Path, scan_id: str):

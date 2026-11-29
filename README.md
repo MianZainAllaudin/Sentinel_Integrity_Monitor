@@ -221,6 +221,43 @@ shows live progress (files, bytes, current file), and a running job can be cance
 cancelled job writes nothing. Jobs live in memory only: the results (baseline, audit log,
 history) are still saved per folder as before.
 
+## Alerts (Discord and Slack)
+
+Sentinel can post a short message to a Discord or Slack channel when a scan finds
+changes, a rejected (tampered) baseline, or errors. Open the **Alerts** tab, paste an
+incoming-webhook URL, and press **Send test message**.
+
+- The message names the folder, shows the counts and the first changed file names, and marks
+  HIGH-severity changes. It never contains file contents.
+- It is sent for scans started from the dashboard, the command line and the automatic checks,
+  once per distinct set of changes. A clean scan resets this, and a failed delivery is retried
+  at the next scan. Each send or failure is written to that folder's audit log
+  (`ALERT_SENT` / `ALERT_FAILED`, without the URL).
+- **Automatic checks:** in the Alerts tab, choose how often (1 minute up to every 24 hours) Sentinel
+  re-verifies every tracked folder. For an always-on guard choose **every 24 hours**. These run as jobs
+  and re-hash every file. The time of the last check is saved, so restarting the backend does not reset
+  the schedule, and an overdue check runs shortly after the backend starts. A tracked folder whose
+  baseline file was deleted, or which no longer exists, is reported too. Checks only run while the
+  backend is open (to start it at every Windows sign-in, see "Run the backend at sign-in" below).
+- **The webhook URL is a secret.** It is stored in `alerts.json` in the state folder (outside your
+  projects and outside this repository) and only ever shown masked. You can set
+  `SENTINEL_DISCORD_WEBHOOK` / `SENTINEL_SLACK_WEBHOOK` instead, which take priority.
+  Only `https` URLs on `discord.com` or `hooks.slack.com` are accepted.
+- Alerts are off for runs that use `--state-dir` explicitly, and during tests
+  (`SENTINEL_DISABLE_ALERTS=1`).
+
+### Run the backend at sign-in
+
+Windows Task Scheduler can start the backend whenever you log in, so the daily check keeps running.
+In a Command Prompt (adjust the path):
+
+```
+schtasks /create /tn "Sentinel Backend" /sc onlogon /tr "\"D:\Fast\IS project\Sentinel_Integrity_Monitor\run_backend.bat\""
+```
+
+Remove it with `schtasks /delete /tn "Sentinel Backend" /f`. `SENTINEL_HMAC_KEY` must be set for your
+user (the setup guide uses `setx`), because the task starts in a fresh session.
+
 ## Documentation
 
 - `docs/architecture.md` — full project architecture and data flow

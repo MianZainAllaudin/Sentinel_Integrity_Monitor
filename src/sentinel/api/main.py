@@ -1,9 +1,20 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from .poller import poller
 from .routes import router
 
-app = FastAPI(title="Sentinel")
+
+@asynccontextmanager
+async def lifespan(_app):
+    poller.start()
+    yield
+    poller.stop()
+
+
+app = FastAPI(title="Sentinel", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -16,4 +27,4 @@ app.add_middleware(
 app.include_router(router)
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request, exc):
-    return JSONResponse(status_code=exc.status_code, content={"success": False, "error": exc.detail})
+    return JSONResponse(status_code=exc.status_code, content={"success": False, "error": exc.detail})

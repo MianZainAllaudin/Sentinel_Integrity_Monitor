@@ -37,5 +37,9 @@ export const api = {
   job: (id) => request("/api/v1/jobs/" + encodeURIComponent(id)),
   cancelJob: (id) => request("/api/v1/jobs/" + encodeURIComponent(id) + "/cancel", { method: "POST" }),
   clearJobs: () => request("/api/v1/jobs", { method: "DELETE" }),
+  alerts: () => request("/api/v1/alerts"),
+  saveAlerts: (body) => request("/api/v1/alerts", { method: "PUT", body: JSON.stringify(body) }),
+  testAlert: (channel) => request("/api/v1/alerts/test", { method: "POST", body: JSON.stringify({ channel }) }),
+  checkNow: () => request("/api/v1/alerts/check-now", { method: "POST" }),
   init: (root) => request("/api/v1/baselines", { method: "POST", body: JSON.stringify({ root_path: root }) }),
 };
