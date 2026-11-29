@@ -10,12 +10,14 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 from typing import Any, Dict, Optional, Sequence
 import uuid
 
 from . import __version__, application
 from . import tracking
 from .config.settings import AppSettings, OperationResult
+from .core.estimate import assess_estimate, estimate_directory
 from .core.models import ScanResult, ScanStatus, scan_result_to_dict
 from .reporting.html_report import write_html_report
 from .reporting.json_report import write_json_report
@@ -88,6 +90,13 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"File hashing chunk size in bytes (default: {DEFAULT_CHUNK_SIZE}).",
     )
     common_parser.add_argument(
+        "--no-default-ignores",
+        dest="no_default_ignores",
+        action="store_true",
+        default=False,
+        help="Also scan .git internals, node_modules, virtualenvs and caches (skipped by default).",
+    )
+    common_parser.add_argument(
         "--json",
         action="store_true",
         default=False,
@@ -120,6 +129,13 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         default=".",
         help="Target directory to monitor (default: current directory).",
+    )
+    init_parser.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        default=False,
+        help="Skip the large-folder confirmation prompt.",
     )
 
     verify_parser = subparsers.add_parser(
@@ -257,6 +273,10 @@ def build_settings_from_args(args: argparse.Namespace) -> AppSettings:
         audit_log_path=audit_log_path,
         ignore_file=ignore_file,
         hash_chunk_size=chunk_size,
+        default_ignores=not (
+            getattr(args, "no_default_ignores", False)
+            or os.getenv("SENTINEL_NO_DEFAULT_IGNORES", "").strip().lower() in ("1", "true", "yes")
+        ),
     )
 
 
@@ -351,12 +371,52 @@ def _verify_exit_code(status: Any) -> int:
     return EXIT_ERROR
 
 
+def _progress_printer():
+    """Return a throttled stderr progress callback, or None when stderr is not a terminal."""
+    if not sys.stderr.isatty():
+        return None
+    last = [0.0]
+
+    def show(files_done: int, bytes_done: int, rel_path: str) -> None:
+        now = time.monotonic()
+        if now - last[0] >= 0.25:
+            last[0] = now
+            print(f"\r  hashed {files_done:,} files ({bytes_done / 1048576:,.0f} MiB)", end="", file=sys.stderr, flush=True)
+
+    return show
+
+
+def _confirm_large_folder(args: argparse.Namespace, root: Path, settings: AppSettings) -> bool:
+    """Warn before baselining a very large folder; ask to continue when interactive."""
+    if not root.is_dir():
+        return True  # let initialize() report the invalid root
+    try:
+        estimate = estimate_directory(root, settings.ignore_file, settings.default_ignores, max_seconds=5)
+    except Exception:
+        return True  # a failed estimate must not block initialisation
+    assessment = assess_estimate(estimate)
+    if assessment["level"] != "warn":
+        return True
+    print("WARNING: this folder is large.", file=sys.stderr)
+    for reason in assessment["reasons"]:
+        print(f"  - {reason}", file=sys.stderr)
+    if assessment["suggestions"]:
+        print("  Consider adding to .sentinelignore: " + ", ".join(assessment["suggestions"]), file=sys.stderr)
+    if getattr(args, "yes", False) or not sys.stdin.isatty():
+        return True
+    answer = input("Continue anyway? [y/N] ")
+    return answer.strip().lower() in ("y", "yes")
+
+
 def _run_command(args: argparse.Namespace, root: Path, settings: AppSettings) -> int:
     """Dispatch the parsed subcommand to the shared application service layer."""
     use_json = bool(getattr(args, "json", False))
 
     if args.command == "init":
-        op_result = application.initialize(root, settings)
+        if not _confirm_large_folder(args, root, settings):
+            print("Sentinel INIT: CANCELLED")
+            return EXIT_ERROR
+        op_result = application.initialize(root, settings, progress=_progress_printer())
         if use_json:
             print(json.dumps(_operation_result_to_dict(op_result), indent=2, ensure_ascii=False))
         else:
@@ -378,7 +438,7 @@ def _run_command(args: argparse.Namespace, root: Path, settings: AppSettings) ->
         return EXIT_CLEAN if op_result.success else EXIT_ERROR
 
     if args.command == "verify":
-        result = application.verify(root, settings)
+        result = application.verify(root, settings, progress=_progress_printer())
 
         json_out_raw = getattr(args, "json_out", None)
         if json_out_raw is not None:

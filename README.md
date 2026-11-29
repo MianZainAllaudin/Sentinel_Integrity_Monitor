@@ -199,6 +199,28 @@ dist/
 build/
 ```
 
+## Large Folders, Default Ignores and Jobs
+
+**Default ignores.** To keep scans fast and quiet, Sentinel skips `.git` internals,
+`node_modules/`, `.venv/`, `venv/`, `__pycache__/` and `.pytest_cache/` unless told
+otherwise. `.git/hooks/` and `.git/config` stay monitored (and rate HIGH), because
+attackers use them to run code. To scan a skipped folder anyway, add a negation line
+to `.sentinelignore` (for example `!node_modules/`), or pass `--no-default-ignores`
+(CLI) or set `SENTINEL_NO_DEFAULT_IGNORES=1` (backend and CLI).
+If you baselined a folder before this feature existed, re-baseline it once: files that
+are now skipped will otherwise show as DELETED.
+
+**Size warning.** Before a baseline is created, Sentinel counts the files and bytes it
+would hash (no file contents are read). Above 20,000 files or 2 GiB (override with
+`SENTINEL_WARN_FILES` and `SENTINEL_WARN_BYTES`) it warns, names the biggest folders and
+suggests `.sentinelignore` lines. The dashboard asks for confirmation; the CLI asks when
+run interactively (`sentinel init -y` skips the question).
+
+**Jobs.** In the dashboard, baselines and scans run as background jobs. The Jobs tab
+shows live progress (files, bytes, current file), and a running job can be cancelled; a
+cancelled job writes nothing. Jobs live in memory only: the results (baseline, audit log,
+history) are still saved per folder as before.
+
 ## Documentation
 
 - `docs/architecture.md` — full project architecture and data flow

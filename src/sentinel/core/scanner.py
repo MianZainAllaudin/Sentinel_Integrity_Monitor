@@ -5,12 +5,19 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
-from .ignore import load_ignore_matcher
+from .ignore import apply_default_ignores, load_ignore_matcher
 from .models import FileSnapshot, ScanError, is_windows_style_path
 
 DEFAULT_CHUNK_SIZE = 1_048_576
+
+ProgressCallback = Callable[[int, int, str], None]
+CancelCallback = Callable[[], bool]
+
+
+class ScanCancelled(Exception):
+    """Raised inside scan_directory when the *cancel* callback reports True."""
 
 
 def _validate_chunk_size(chunk_size: int) -> None:
@@ -114,6 +121,9 @@ def scan_directory(
     root: Path,
     ignore_file: Optional[Path] = None,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
+    use_default_ignores: bool = False,
+    progress: Optional[ProgressCallback] = None,
+    cancel: Optional[CancelCallback] = None,
 ) -> Tuple[List[FileSnapshot], List[ScanError]]:
     """Recursively scan *root*, hashing non-ignored regular files in chunks.
 
@@ -122,12 +132,19 @@ def scan_directory(
         ignore_file: Optional path to an ignore file; defaults to ``root / ".sentinelignore"``
             when present.
         chunk_size: Read buffer size in bytes for streamed SHA-256 hashing.
+        use_default_ignores: Also skip Git internals, node_modules, virtualenvs and
+            caches (see ``DEFAULT_IGNORE_LINES``); ``.sentinelignore`` can re-include them.
+        progress: Optional ``progress(files_done, bytes_done, rel_path)`` called after
+            each file is processed.
+        cancel: Optional callable polled between files; when it returns True the scan
+            stops by raising ``ScanCancelled``.
 
     Returns:
         Tuple of `(snapshots, errors)` sorted deterministically.
 
     Raises:
         ValueError: If *chunk_size* is not a positive integer.
+        ScanCancelled: If *cancel* reports True during the walk.
     """
     _validate_chunk_size(chunk_size)
 
@@ -190,6 +207,11 @@ def scan_directory(
             )
         ]
 
+    if use_default_ignores:
+        matcher = apply_default_ignores(matcher)
+
+    files_done = 0
+    bytes_done = 0
     snapshots: List[FileSnapshot] = []
     errors: List[ScanError] = []
     seen_casefold: Dict[str, str] = {}
@@ -269,12 +291,18 @@ def scan_directory(
                     )
                     continue
 
+                if cancel is not None and cancel():
+                    raise ScanCancelled()
                 snapshot, err = _hash_regular_file(Path(entry.path), rel_path, chunk_size)
                 if err is not None:
                     errors.append(err)
                 elif snapshot is not None:
                     seen_casefold[folded] = rel_path
                     snapshots.append(snapshot)
+                    bytes_done += snapshot.size_bytes
+                files_done += 1
+                if progress is not None:
+                    progress(files_done, bytes_done, rel_path)
 
         if subdirs:
             stack.extend(reversed(subdirs))

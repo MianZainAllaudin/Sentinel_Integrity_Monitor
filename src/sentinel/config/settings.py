@@ -13,6 +13,7 @@ class AppSettings:
     audit_log_path: Optional[Path] = None
     ignore_file: Optional[Path] = None
     hash_chunk_size: int = 1048576
+    default_ignores: bool = True
     webhook_provider: Optional[str] = None
     webhook_url: Optional[str] = None
 
@@ -40,4 +41,6 @@ def load_settings() -> AppSettings:
     return AppSettings(
         state_dir=state_dir,
         hmac_key=key,
+        default_ignores=os.getenv("SENTINEL_NO_DEFAULT_IGNORES", "").strip().lower()
+        not in ("1", "true", "yes"),
     )

@@ -16,7 +16,7 @@ SNAP = FileSnapshot("app/main.py", "a" * 64, 5, 1)
 
 @pytest.fixture
 def settings(tmp_path, monkeypatch):
-    monkeypatch.setattr(application, "scan_directory", lambda root, ignore, chunk: ([SNAP], []))
+    monkeypatch.setattr(application, "scan_directory", lambda root, ignore, chunk, **kw: ([SNAP], []))
     monkeypatch.setattr(
         application, "build_baseline",
         lambda root, snaps: BaselineData(1, "C:/Proj", "2026-11-28T00:00:00Z", "sha256", {s.path: s for s in snaps}),

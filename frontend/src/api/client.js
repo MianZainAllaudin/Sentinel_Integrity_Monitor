@@ -8,8 +8,13 @@ async function request(path, opts = {}) {
   let data = {};
   try { data = await res.json(); } catch { /* ignore */ }
   if (!res.ok) {
-    const msg = (data && data.error && data.error.message) || `HTTP ${res.status}`;
-    throw new Error(msg);
+    const outdated = res.status === 404 && !(data && data.error && data.error.code);
+    const msg = (data && data.error && data.error.message)
+      || (outdated ? "The backend does not know this request (404). Restart run_backend.bat so it loads the latest code." : `HTTP ${res.status}`);
+    const err = new Error(msg);
+    err.code = data && data.error && data.error.code;
+    err.details = data && data.error;
+    throw err;
   }
   return data;
 }
@@ -25,5 +30,12 @@ export const api = {
   browse: (path) => request("/api/v1/fs/list" + (path ? "?path=" + encodeURIComponent(path) : "")),
   folders: () => request("/api/v1/folders"),
   untrack: (id) => request("/api/v1/folders/" + encodeURIComponent(id), { method: "DELETE" }),
+  estimate: (root, subpath = "", maxDirs = 200) => request("/api/v1/estimate", { method: "POST", body: JSON.stringify({ root_path: root, subpath, max_dirs: maxDirs }) }),
+  addIgnore: (root, folders) => request("/api/v1/ignore-rules", { method: "POST", body: JSON.stringify({ root_path: root, folders }) }),
+  startJob: (kind, root, confirmLarge) => request("/api/v1/jobs", { method: "POST", body: JSON.stringify({ kind, root_path: root, confirm_large: !!confirmLarge }) }),
+  jobs: () => request("/api/v1/jobs"),
+  job: (id) => request("/api/v1/jobs/" + encodeURIComponent(id)),
+  cancelJob: (id) => request("/api/v1/jobs/" + encodeURIComponent(id) + "/cancel", { method: "POST" }),
+  clearJobs: () => request("/api/v1/jobs", { method: "DELETE" }),
   init: (root) => request("/api/v1/baselines", { method: "POST", body: JSON.stringify({ root_path: root }) }),
 };

@@ -7,6 +7,7 @@ from .config.settings import AppSettings, OperationResult
 from .core.models import ScanResult, ScanError, ChangeRecord, FileSnapshot, BaselineData, scan_result_to_dict
 from .history import record_scan
 from .core.scanner import scan_directory
+from typing import Callable
 from .core.diff import compare_snapshots
 from .core.baseline import build_baseline
 from .security.baseline_signer import sign_baseline, verify_baseline
@@ -30,8 +31,15 @@ def _record_history(settings: AppSettings, result: ScanResult) -> None:
         pass  # history is a convenience log; it must never break a scan
 
 
-def initialize(root: Path, settings: AppSettings) -> OperationResult:
-    snapshots, errors = scan_directory(root, settings.ignore_file, settings.hash_chunk_size)
+def _scan(root: Path, settings: AppSettings, progress=None, cancel=None):
+    return scan_directory(
+        root, settings.ignore_file, settings.hash_chunk_size,
+        use_default_ignores=settings.default_ignores, progress=progress, cancel=cancel,
+    )
+
+
+def initialize(root: Path, settings: AppSettings, progress=None, cancel=None) -> OperationResult:
+    snapshots, errors = _scan(root, settings, progress, cancel)
     baseline = build_baseline(root, snapshots)
     envelope = sign_baseline(baseline, settings.hmac_key)
     path = settings.baseline_path or (settings.state_dir / "baseline.json")
@@ -76,7 +84,7 @@ def _make_error_result(root: Path, status: str, message: str) -> ScanResult:
     )
 
 
-def verify(root: Path, settings: AppSettings) -> ScanResult:
+def verify(root: Path, settings: AppSettings, progress=None, cancel=None) -> ScanResult:
     now = datetime.now(timezone.utc)
     started_at = now.isoformat()
     sid = str(uuid.uuid4())
@@ -86,7 +94,7 @@ def verify(root: Path, settings: AppSettings) -> ScanResult:
         _audit(settings, "BASELINE_REJECTED", bad.scan_id, {"reason": "BASELINE_INVALID"})
         _record_history(settings, bad)
         return bad
-    snapshots, errors = scan_directory(root, settings.ignore_file, settings.hash_chunk_size)
+    snapshots, errors = _scan(root, settings, progress, cancel)
     result = compare_snapshots(baseline, snapshots, errors)
     result.scan_id = sid
     result.started_at = started_at
@@ -113,7 +121,7 @@ def accept(root: Path, scan_id: str, settings: AppSettings) -> OperationResult:
             message="baseline invalid, accept blocked",
             scan_id=scan_id,
         )
-    snapshots, errors = scan_directory(root, settings.ignore_file, settings.hash_chunk_size)
+    snapshots, errors = _scan(root, settings)
     if errors:
         return OperationResult(
             operation="ACCEPT",

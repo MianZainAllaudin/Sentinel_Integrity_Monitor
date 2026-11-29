@@ -14,6 +14,7 @@ LOW = "LOW"
 _HIGH_DIRS = (
     ".github/workflows/", ".github/actions/", ".circleci/", ".gitlab/",
     "deploy/", "deployment/", "deployments/", "ci/",
+    ".git/hooks/", ".git/config",
 )
 
 # Exact (lower-case) file names that are HIGH.

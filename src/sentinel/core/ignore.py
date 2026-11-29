@@ -437,3 +437,29 @@ def load_ignore_matcher(
         return IgnoreMatcher.from_file(default_file, case_insensitive=case_insensitive)
 
     return IgnoreMatcher(case_insensitive=case_insensitive)
+
+
+# Built-in rules applied before the user's .sentinelignore, so any of them can be
+# switched off with a "!" line there (for example "!node_modules/").
+# Git internals churn on every commit and are not tamper-relevant, except hooks and
+# config, which attackers use to run code, so those two stay monitored.
+DEFAULT_IGNORE_LINES: Tuple[str, ...] = (
+    ".git/*",
+    "!.git/hooks/",
+    "!.git/config",
+    "node_modules/",
+    ".venv/",
+    "venv/",
+    "__pycache__/",
+    ".pytest_cache/",
+)
+
+
+def apply_default_ignores(matcher: IgnoreMatcher) -> IgnoreMatcher:
+    """Return a matcher with DEFAULT_IGNORE_LINES evaluated before *matcher*'s own rules."""
+    defaults = IgnoreMatcher.from_lines(
+        DEFAULT_IGNORE_LINES, case_insensitive=matcher.case_insensitive
+    )
+    return IgnoreMatcher(
+        defaults.rules + matcher.rules, case_insensitive=matcher.case_insensitive
+    )

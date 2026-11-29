@@ -1,10 +1,11 @@
 from typing import Optional
 from fastapi import APIRouter, HTTPException
 from .fs_browse import BrowseError, list_directory
-from .schemas import ScanStartRequest, ScanAcceptRequest, HealthResponse
+from .schemas import ScanStartRequest, ScanAcceptRequest, HealthResponse, JobStartRequest, EstimateRequest, IgnoreRulesRequest
 from .services import (
     start_scan, accept_changes, get_status, init_baseline, list_scans as svc_list_scans,
     get_scan_by_id, clear_scans, list_folders, untrack,
+    estimate_folder, add_ignore, start_job, list_jobs, get_job, cancel_job, clear_jobs,
 )
 
 router = APIRouter(prefix="/api/v1")
@@ -80,3 +81,56 @@ def fs_list(path: Optional[str] = None):
         return {"success": True, "data": list_directory(path)}
     except BrowseError as exc:
         raise HTTPException(status_code=400, detail={"code": exc.code, "message": exc.message})
+
+
+@router.post("/estimate")
+def estimate_endpoint(body: EstimateRequest):
+    result = estimate_folder(body.root_path, body.subpath, body.max_dirs)
+    if not result.get("success", False):
+        raise HTTPException(status_code=400, detail=result.get("error", {}))
+    return result
+
+
+@router.post("/jobs")
+def start_job_endpoint(body: JobStartRequest):
+    result = start_job(body.kind, body.root_path, body.confirm_large)
+    if not result.get("success", False):
+        err = result.get("error", {})
+        code = err.get("code")
+        status = 409 if code in ("LARGE_FOLDER", "JOB_ALREADY_RUNNING") else 400
+        raise HTTPException(status_code=status, detail=err)
+    return result
+
+
+@router.get("/jobs")
+def jobs_endpoint():
+    return list_jobs()
+
+
+@router.delete("/jobs")
+def clear_jobs_endpoint():
+    return clear_jobs()
+
+
+@router.get("/jobs/{job_id}")
+def job_endpoint(job_id: str):
+    job = get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail={"code": "JOB_NOT_FOUND", "message": "unknown job id"})
+    return {"success": True, "data": job}
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_job_endpoint(job_id: str):
+    job = cancel_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail={"code": "JOB_NOT_FOUND", "message": "unknown job id"})
+    return {"success": True, "data": job}
+
+
+@router.post("/ignore-rules")
+def ignore_rules_endpoint(body: IgnoreRulesRequest):
+    result = add_ignore(body.root_path, body.folders)
+    if not result.get("success", False):
+        raise HTTPException(status_code=400, detail=result.get("error", {}))
+    return result

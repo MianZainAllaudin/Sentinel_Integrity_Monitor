@@ -13,6 +13,8 @@
 
     <FolderPicker v-if="pickerOpen" :start="newRoot" @select="onPick" @close="pickerOpen = false" />
 
+    <JobProgress v-if="job && isActive(job)" :job="job" @cancel="cancel" />
+
     <section v-if="error" class="card alert">{{ error }}</section>
     <section v-if="notice" class="card ok">{{ notice }}</section>
 
@@ -67,6 +69,10 @@
 import { ref, onMounted } from "vue";
 import { api } from "../api/client.js";
 import FolderPicker from "../components/FolderPicker.vue";
+import JobProgress from "../components/JobProgress.vue";
+import { useJobRunner, isActive } from "../composables/jobRunner.js";
+
+const { job, run: runJob, cancel } = useJobRunner();
 
 const folders = ref([]);
 const newRoot = ref("");
@@ -113,19 +119,31 @@ async function run(action, okMessage) {
   await load();
 }
 
+// Runs a backend job; returns null when the user backed out, throws on failure.
+async function jobFor(kind, root) {
+  const j = await runJob(kind, root);
+  if (!j) return null;
+  if (j.status === "CANCELLED") throw new Error("Cancelled. Nothing was changed.");
+  if (j.status === "FAILED") throw new Error(j.message);
+  if (j.result && j.result.success === false) throw new Error(j.result.message);
+  return j;
+}
+
 function track() {
   const root = newRoot.value.trim();
   if (!root) return;
   run(async () => {
-    await api.init(root);
+    const j = await jobFor("init", root);
+    if (!j) return "Cancelled.";
     newRoot.value = "";
-  }, "Folder tracked and baseline created.");
+    return "Folder tracked and baseline created.";
+  });
 }
 
 function verify(f) {
   run(async () => {
-    const data = await api.scan(f.root_path);
-    return `${f.root_path}: ${data.data.status}`;
+    const j = await jobFor("verify", f.root_path);
+    return j ? `${f.root_path}: ${j.result.scan_status}` : "Cancelled.";
   });
 }
 
@@ -137,7 +155,10 @@ function confirm() {
   const { kind, folder } = pending.value;
   pending.value = null;
   if (kind === "untrack") run(() => api.untrack(folder.id), "Stopped tracking " + folder.root_path);
-  else run(() => api.init(folder.root_path), "Baseline replaced for " + folder.root_path);
+  else run(async () => {
+    const j = await jobFor("init", folder.root_path);
+    return j ? "Baseline replaced for " + folder.root_path : "Cancelled.";
+  });
 }
 
 onMounted(load);

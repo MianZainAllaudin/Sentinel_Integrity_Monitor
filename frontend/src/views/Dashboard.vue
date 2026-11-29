@@ -16,6 +16,8 @@
 
     <FolderPicker v-if="pickerOpen" :start="root" @select="onPick" @close="pickerOpen = false" />
 
+    <JobProgress v-if="job && isActive(job)" :job="job" @cancel="cancel" />
+
     <section v-if="error" class="card alert">{{ error }}</section>
 
     <section v-if="result" class="card result-card">
@@ -68,9 +70,11 @@
 import { ref, computed, onMounted } from "vue";
 import { api } from "../api/client.js";
 import FolderPicker from "../components/FolderPicker.vue";
+import JobProgress from "../components/JobProgress.vue";
+import { useJobRunner, isActive } from "../composables/jobRunner.js";
 
+const { job, running: scanning, run, cancel } = useJobRunner();
 const root = ref("");
-const scanning = ref(false);
 const result = ref(null);
 const error = ref(null);
 const acceptOpen = ref(false);
@@ -94,32 +98,39 @@ async function loadFolders() {
 }
 onMounted(loadFolders);
 
+function failMessage(j) {
+  if (j.status === "CANCELLED") return "Cancelled. Nothing was changed.";
+  if (j.status === "FAILED") return j.message;
+  return j.result && j.result.success === false ? j.result.message : null;
+}
+
 async function runScan() {
-  scanning.value = true;
   error.value = null;
   result.value = null;
   try {
-    const data = await api.scan(root.value);
+    const j = await run("verify", root.value);
+    if (!j) return;
+    const problem = failMessage(j);
+    if (problem) { error.value = problem; return; }
+    const data = await api.scanDetail(j.result.scan_id);
     result.value = data.data;
     lastScanId.value = data.data.scan_id;
   } catch (e) {
     error.value = e.message;
-  } finally {
-    scanning.value = false;
   }
 }
 
 async function initRoot() {
-  scanning.value = true;
   error.value = null;
   try {
-    await api.init(root.value);
+    const j = await run("init", root.value);
+    if (!j) return;
+    const problem = failMessage(j);
+    if (problem) { error.value = problem; return; }
   } catch (e) {
     error.value = e.message;
-    scanning.value = false;
     return;
   }
-  scanning.value = false;
   await loadFolders();
   await runScan();
 }
