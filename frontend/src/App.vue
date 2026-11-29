@@ -6,6 +6,7 @@
       <button @click="view = 'folders'" :class="{ active: view === 'folders' }">Tracked Folders</button>
       <button @click="view = 'jobs'" :class="{ active: view === 'jobs' }">Jobs</button>
       <button @click="view = 'alerts'" :class="{ active: view === 'alerts' }">Alerts</button>
+      <button @click="view = 'security'" :class="{ active: view === 'security' }">Security</button>
       <button @click="view = 'history'" :class="{ active: view === 'history' }">History</button>
     </nav>
 
@@ -25,12 +26,13 @@ import History from "./views/History.vue";
 import Folders from "./views/Folders.vue";
 import Jobs from "./views/Jobs.vue";
 import Alerts from "./views/Alerts.vue";
+import Security from "./views/Security.vue";
 import LargeFolderDialog from "./components/LargeFolderDialog.vue";
 import { useJobRunner } from "./composables/jobRunner.js";
 
 const { checking, largeWarning, confirmLarge, dismissLarge } = useJobRunner();
 const view = ref("dashboard");
-const views = { dashboard: Dashboard, folders: Folders, jobs: Jobs, alerts: Alerts, history: History };
+const views = { dashboard: Dashboard, folders: Folders, jobs: Jobs, alerts: Alerts, security: Security, history: History };
 </script>
 
 <style>

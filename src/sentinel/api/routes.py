@@ -1,11 +1,11 @@
 from typing import Optional
 from fastapi import APIRouter, HTTPException
 from .fs_browse import BrowseError, list_directory
-from .schemas import ScanStartRequest, ScanAcceptRequest, HealthResponse, JobStartRequest, EstimateRequest, IgnoreRulesRequest, AlertSettingsRequest, AlertTestRequest, RemoteRequest
+from .schemas import ScanStartRequest, ScanAcceptRequest, HealthResponse, JobStartRequest, EstimateRequest, IgnoreRulesRequest, AlertSettingsRequest, AlertTestRequest, RemoteRequest, KeyCreateRequest
 from .services import (
     start_scan, accept_changes, get_status, init_baseline, list_scans as svc_list_scans,
     get_scan_by_id, clear_scans, list_folders, untrack,
-    start_remote_job, get_alert_settings, save_alert_settings, send_test, check_now,
+    start_remote_job, key_status, key_create, get_alert_settings, save_alert_settings, send_test, check_now,
     estimate_folder, add_ignore, start_job, list_jobs, get_job, cancel_job, clear_jobs,
 )
 
@@ -169,4 +169,18 @@ def remotes_endpoint(body: RemoteRequest):
     if not result.get("success", False):
         err = result.get("error", {})
         raise HTTPException(status_code=409 if err.get("code") == "JOB_ALREADY_RUNNING" else 400, detail=err)
+    return result
+
+
+@router.get("/key")
+def key_get():
+    return key_status()
+
+
+@router.post("/key")
+def key_post(body: KeyCreateRequest):
+    result = key_create(body.from_env, body.overwrite)
+    if not result.get("success", False):
+        err = result.get("error", {})
+        raise HTTPException(status_code=409 if err.get("code") == "KEY_EXISTS" else 400, detail=err)
     return result

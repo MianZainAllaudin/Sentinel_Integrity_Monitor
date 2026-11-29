@@ -266,6 +266,22 @@ How it works: Sentinel keeps a local copy of the branch under `<state dir>/remot
 * Git hooks, credential helpers and LFS filters are disabled for these operations. LFS files are monitored as their pointer files.
 * Limits: large repositories are cloned without a size prompt; only one branch is watched per entry; checks run only while the backend is open (or when you run the CLI).
 
+## Protecting the Signing Key
+
+Baselines are signed with an HMAC key, so anyone who can read the key can forge a baseline. Besides the `SENTINEL_HMAC_KEY` environment variable (still supported, for CI and scripts), Sentinel can keep the key **encrypted with Windows DPAPI** in `key.dpapi` inside the state folder:
+
+```
+sentinel keygen              # create a new random key and store it protected
+sentinel keygen --from-env   # protect the key currently in SENTINEL_HMAC_KEY (existing baselines stay valid)
+sentinel keygen --status     # show where the key comes from (never prints it)
+```
+
+The dashboard has the same actions on the **Security** tab. After `--from-env`, remove the environment variable so the plain-text copy is gone: `reg delete "HKCU\Environment" /v SENTINEL_HMAC_KEY /f`, then open a new terminal and restart the backend. Order of use: environment variable first, then the protected file.
+
+* Only the same Windows user on the same computer can decrypt the file, with no password, so the CLI, dashboard and the daily check all work unattended. Copying `key.dpapi` to another machine or account is useless.
+* Not protected: code running as your own signed-in Windows user, and the running backend's memory. A stronger design (public-key signatures, with the private key behind a password only for `init` and `accept`) is future work.
+* `sentinel keygen --force` replaces the key, which makes every existing baseline fail verification until re-baselined.
+
 ## Run the backend at sign-in
 
 Windows Task Scheduler can start the backend whenever you log in, so the daily check keeps running.

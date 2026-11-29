@@ -259,6 +259,7 @@ class TestBuildSettingsFromArgs(unittest.TestCase):
             args = parser.parse_args(["init", str(root), "--state-dir", str(state_dir)])
 
             env = {k: v for k, v in os.environ.items() if k != "SENTINEL_HMAC_KEY"}
+            env["SENTINEL_STATE_DIR"] = str(Path(tmp) / "no_key_here")  # keep a real protected key file out of this test
             with mock.patch.dict(os.environ, env, clear=True):
                 with self.assertRaises(RuntimeError) as ctx:
                     cli.build_settings_from_args(args)

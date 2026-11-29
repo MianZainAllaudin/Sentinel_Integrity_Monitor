@@ -13,12 +13,12 @@ if not exist ".venv\Scripts\activate.bat" (
 )
 call ".venv\Scripts\activate.bat"
 
-if not defined SENTINEL_HMAC_KEY (
-    echo [ERROR] SENTINEL_HMAC_KEY is not set.
-    echo Set it once, then open a NEW window:
-    echo     setx SENTINEL_HMAC_KEY "your-base64-key-at-least-16-bytes"
-    pause
-    exit /b 1
+set "KEYDIR=%USERPROFILE%\.sentinel"
+if defined SENTINEL_STATE_DIR set "KEYDIR=%SENTINEL_STATE_DIR%"
+if not defined SENTINEL_HMAC_KEY if not exist "%KEYDIR%\key.dpapi" (
+    echo [WARNING] No signing key yet. The dashboard will open, but scans need a key.
+    echo Create a protected key in the dashboard ^(Security tab^) or run:  sentinel keygen
+    echo.
 )
 
 if defined SENTINEL_STATE_DIR (

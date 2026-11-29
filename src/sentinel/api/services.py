@@ -5,6 +5,7 @@ from ..application import initialize, verify, accept
 from ..core.estimate import assess_estimate, estimate_directory
 from ..core.ignore_edit import IgnoreEditError, add_ignore_rules
 from .. import alerts, jobs, remote
+from ..security import keystore
 from .poller import next_cycle_iso, poller
 from ..config.settings import load_settings
 from ..core.models import ScanResult
@@ -327,3 +328,17 @@ def _result_to_dict(result: ScanResult) -> dict:
         "changes": [c.__dict__ if hasattr(c, "__dict__") else c for c in result.changes],
         "errors": [e.__dict__ if hasattr(e, "__dict__") else e for e in result.errors],
     }
+
+
+# ---- signing key -----------------------------------------------------------
+
+def key_status() -> dict:
+    return {"success": True, "data": keystore.status(keystore.base_dir())}
+
+
+def key_create(from_env: bool, overwrite: bool) -> dict:
+    try:
+        data = keystore.create_key(keystore.base_dir(), from_env=from_env, overwrite=overwrite)
+    except keystore.KeyStoreError as exc:
+        return _error(exc.code, exc.message)
+    return {"success": True, "data": data}

@@ -6,6 +6,11 @@ class ScanStartRequest(BaseModel):
     root_path: str
 
 
+class KeyCreateRequest(BaseModel):
+    from_env: bool = False
+    overwrite: bool = False
+
+
 class RemoteRequest(BaseModel):
     url: str
     branch: str = ""

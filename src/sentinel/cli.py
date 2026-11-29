@@ -16,6 +16,7 @@ import uuid
 
 from . import __version__, application
 from . import remote as remote_mod
+from .security import keystore
 from . import tracking
 from .config.settings import AppSettings, OperationResult
 from .core.estimate import assess_estimate, estimate_directory
@@ -127,6 +128,17 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
     )
 
+    keygen_parser = subparsers.add_parser(
+        "keygen",
+        help="Create the signing key and store it encrypted for this Windows user (DPAPI).",
+    )
+    keygen_parser.add_argument("--from-env", action="store_true", dest="from_env",
+                               help="Protect the key currently in SENTINEL_HMAC_KEY (keeps existing baselines valid).")
+    keygen_parser.add_argument("--force", action="store_true",
+                               help="Replace an existing protected key (existing baselines will fail verification).")
+    keygen_parser.add_argument("--status", action="store_true", help="Show where the key comes from, without printing it.")
+    keygen_parser.add_argument("--json", action="store_true", default=False, help="Emit JSON.")
+
     init_parser = subparsers.add_parser(
         "init",
         parents=[common_parser],
@@ -202,16 +214,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _decode_hmac_key_from_env() -> bytes:
-    """Read and strictly base64-decode SENTINEL_HMAC_KEY without leaking secrets."""
-    raw = os.getenv("SENTINEL_HMAC_KEY")
-    if raw is None or raw == "":
-        raise RuntimeError("SENTINEL_HMAC_KEY is not set")
+    """Return the signing key: SENTINEL_HMAC_KEY if set, else the DPAPI-protected key file."""
     try:
-        key = base64.b64decode(raw, validate=True)
-    except (binascii.Error, ValueError):
-        raise RuntimeError("SENTINEL_HMAC_KEY is not valid base64") from None
-    if not key:
-        raise RuntimeError("SENTINEL_HMAC_KEY must decode to a non-empty key")
+        key = keystore.env_key()
+    except RuntimeError:
+        raise
+    if key is not None:  # an environment key never touches the home folder
+        return key
+    key, _source = keystore.resolve_key(keystore.base_dir())
     return key
 
 
@@ -496,6 +506,30 @@ def _run_command(args: argparse.Namespace, root: Path, settings: AppSettings) ->
     raise ValueError(f"Unsupported command: {args.command}")
 
 
+def _run_keygen(args: argparse.Namespace, use_json: bool) -> int:
+    base = keystore.base_dir()
+    try:
+        if args.status:
+            info = keystore.status(base)
+        else:
+            info = keystore.create_key(base, from_env=args.from_env, overwrite=args.force)
+    except keystore.KeyStoreError as exc:
+        _emit_error(exc.code, exc.message, use_json=use_json)
+        return EXIT_ERROR
+    if use_json:
+        print(json.dumps({"success": True, "data": info}, indent=2))
+        return EXIT_CLEAN
+    if not args.status:
+        print(f"Signing key created and protected for this Windows user: {info['file_path']}")
+    print(f"Key source in use: {info['source']}")
+    if info["env_set"] and info["file_exists"]:
+        print("Note: SENTINEL_HMAC_KEY is still set and takes priority. Remove it so only the protected file is used:")
+        print('  reg delete "HKCU\\Environment" /v SENTINEL_HMAC_KEY /f   (then open a new terminal)')
+    if not args.status and not args.from_env:
+        print("Existing baselines were signed with the old key: run 'sentinel init' again for each folder, or use --from-env next time.")
+    return EXIT_CLEAN
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Execute the Sentinel CLI and return a process exit code.
 
@@ -508,6 +542,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     use_json = bool(getattr(args, "json", False))
+
+    if args.command == "keygen":
+        return _run_keygen(args, use_json)
 
     raw_root = getattr(args, "root_path", ".")
     if not raw_root or not str(raw_root).strip():
