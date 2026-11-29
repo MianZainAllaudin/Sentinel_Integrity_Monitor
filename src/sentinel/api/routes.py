@@ -1,11 +1,11 @@
 from typing import Optional
 from fastapi import APIRouter, HTTPException
 from .fs_browse import BrowseError, list_directory
-from .schemas import ScanStartRequest, ScanAcceptRequest, HealthResponse, JobStartRequest, EstimateRequest, IgnoreRulesRequest, AlertSettingsRequest, AlertTestRequest
+from .schemas import ScanStartRequest, ScanAcceptRequest, HealthResponse, JobStartRequest, EstimateRequest, IgnoreRulesRequest, AlertSettingsRequest, AlertTestRequest, RemoteRequest
 from .services import (
     start_scan, accept_changes, get_status, init_baseline, list_scans as svc_list_scans,
     get_scan_by_id, clear_scans, list_folders, untrack,
-    get_alert_settings, save_alert_settings, send_test, check_now,
+    start_remote_job, get_alert_settings, save_alert_settings, send_test, check_now,
     estimate_folder, add_ignore, start_job, list_jobs, get_job, cancel_job, clear_jobs,
 )
 
@@ -161,3 +161,12 @@ def alerts_test(body: AlertTestRequest):
 @router.post("/alerts/check-now")
 def alerts_check_now():
     return check_now()
+
+
+@router.post("/remotes")
+def remotes_endpoint(body: RemoteRequest):
+    result = start_remote_job(body.url, body.branch)
+    if not result.get("success", False):
+        err = result.get("error", {})
+        raise HTTPException(status_code=409 if err.get("code") == "JOB_ALREADY_RUNNING" else 400, detail=err)
+    return result

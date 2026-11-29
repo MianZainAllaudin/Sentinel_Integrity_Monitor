@@ -4,7 +4,7 @@ from .. import history, tracking
 from ..application import initialize, verify, accept
 from ..core.estimate import assess_estimate, estimate_directory
 from ..core.ignore_edit import IgnoreEditError, add_ignore_rules
-from .. import alerts, jobs
+from .. import alerts, jobs, remote
 from .poller import next_cycle_iso, poller
 from ..config.settings import load_settings
 from ..core.models import ScanResult
@@ -120,6 +120,43 @@ def start_job(kind: str, root_path: str, confirm_large: bool = False) -> dict:
                 estimate=est, assessment=assessment,
             )
     job = jobs.manager.submit(kind, root, lambda j: _run_job(j, kind, root))
+    return {"success": True, "data": job.to_dict()}
+
+
+def _run_remote_init(job, url: str, branch: str) -> dict:
+    base = load_settings()
+    try:
+        job.set_phase(jobs.RUNNING, "Cloning repository (can take a while for big repositories)")
+        mirror, actual, commit = remote.ensure_mirror(base.state_dir, url, branch)
+        state = tracking.state_dir_for(base.state_dir, mirror)
+        state.mkdir(parents=True, exist_ok=True)
+        remote.write_remote_files(state, url, actual, commit)
+        settings = tracking.settings_for_root(base, mirror)
+        job.set_phase(jobs.COUNTING, "Counting files")
+        est = estimate_directory(mirror, settings.ignore_file, settings.default_ignores, cancel=job.cancelled)
+        job.set_totals(est["files"], est["bytes"])
+        job.set_phase(jobs.RUNNING, "Hashing files")
+        result = initialize(mirror, settings, progress=job.on_progress, cancel=job.cancelled)
+    except remote.RemoteError as exc:
+        return {"message": f"{exc.code}: {exc.message}", "success": False}
+    if result.success:
+        tracking.track_folder(base.state_dir, mirror, remote={"url": url, "branch": actual})
+    return {"message": result.message, "success": result.success}
+
+
+def start_remote_job(url: str, branch: str = "") -> dict:
+    try:
+        url = remote.validate_remote_url(url)
+        branch = remote.validate_branch(branch)
+    except remote.RemoteError as exc:
+        return _error(exc.code, exc.message)
+    if not remote.git_available():
+        return _error("GIT_NOT_FOUND", "Git is not installed or not on PATH. Install Git for Windows and restart the backend.")
+    mirror = remote.mirror_dir(load_settings().state_dir, url, branch)
+    running = jobs.manager.active_for(mirror)
+    if running is not None:
+        return _error("JOB_ALREADY_RUNNING", "A job is already running for this repository.", job_id=running.id)
+    job = jobs.manager.submit("init", mirror, lambda j: _run_remote_init(j, url, branch))
     return {"success": True, "data": job.to_dict()}
 
 
@@ -239,6 +276,13 @@ def clear_scans(folder_id: Optional[str] = None) -> dict:
     return {"success": True, "data": {"removed": removed}}
 
 
+def _remote_view(state_dir: Path):
+    info = remote.load_remote(state_dir)
+    if not info:
+        return None
+    return {k: info.get(k) for k in ("url", "branch", "baseline_commit", "latest_commit")}
+
+
 def list_folders() -> dict:
     base = load_settings()
     folders = []
@@ -255,6 +299,7 @@ def list_folders() -> dict:
             "has_baseline": (sd / "baseline.json").is_file(),
             "scan_count": len(recent),
             "last_scan": recent[0] if recent else None,
+            "remote": _remote_view(sd),
         })
     return {"success": True, "data": {"folders": folders}}
 

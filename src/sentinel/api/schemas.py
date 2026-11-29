@@ -6,6 +6,11 @@ class ScanStartRequest(BaseModel):
     root_path: str
 
 
+class RemoteRequest(BaseModel):
+    url: str
+    branch: str = ""
+
+
 class AlertSettingsRequest(BaseModel):
     discord_url: Optional[str] = None
     slack_url: Optional[str] = None

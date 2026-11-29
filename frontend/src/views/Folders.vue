@@ -11,6 +11,15 @@
       <p class="hint">Each tracked folder has its own baseline, audit log and scan history. The command line uses the same ones.</p>
     </section>
 
+    <section class="card">
+      <div class="row">
+        <input v-model="remoteUrl" class="input" placeholder="Remote repository URL (https://github.com/owner/repo)" @keyup.enter="trackRemote" />
+        <input v-model="remoteBranch" class="input" style="max-width: 180px" placeholder="Branch (default)" @keyup.enter="trackRemote" />
+        <button :disabled="busy || !remoteUrl" @click="trackRemote" class="btn btn-primary">Clone &amp; Create Baseline</button>
+      </div>
+      <p class="hint">Monitors a Git repository on the remote side: Sentinel keeps a local copy, and every check pulls the branch and reports files changed on the remote, or a rewritten history. Private GitHub repositories need a read-only token in the <code>SENTINEL_GITHUB_TOKEN</code> environment variable, set before the backend starts.</p>
+    </section>
+
     <FolderPicker v-if="pickerOpen" :start="newRoot" @select="onPick" @close="pickerOpen = false" />
 
     <JobProgress v-if="job && isActive(job)" :job="job" @cancel="cancel" />
@@ -28,11 +37,15 @@
         <tbody>
           <tr v-for="f in folders" :key="f.id">
             <td>
-              <div>{{ f.root_path }}</div>
+              <div v-if="f.remote"><strong>{{ f.remote.url }}</strong> <span class="badge">remote · {{ f.remote.branch }}</span></div>
+              <div v-else>{{ f.root_path }}</div>
+              <div class="sub" v-if="f.remote">commit {{ (f.remote.baseline_commit || "").slice(0, 7) || "—" }}<template v-if="f.remote.latest_commit && f.remote.latest_commit !== f.remote.baseline_commit"> → {{ f.remote.latest_commit.slice(0, 7) }} (not yet accepted)</template></div>
+              <div class="sub" v-if="f.remote">local copy: {{ f.root_path }}</div>
               <div class="sub" v-if="!f.root_exists">folder not found on disk</div>
               <div class="sub" v-else-if="!f.has_baseline">baseline file missing</div>
               <div class="sub">state: {{ f.state_dir }}</div>
-              <div class="sub">CLI: <code>sentinel verify "{{ f.root_path }}"</code></div>
+              <div class="sub" v-if="f.remote">CLI: <code>sentinel verify {{ f.remote.url }} --branch {{ f.remote.branch }}</code></div>
+              <div class="sub" v-else>CLI: <code>sentinel verify "{{ f.root_path }}"</code></div>
             </td>
             <td>{{ f.last_scan ? fmt(f.last_scan.completed_at) : "—" }}</td>
             <td>
@@ -72,7 +85,9 @@ import FolderPicker from "../components/FolderPicker.vue";
 import JobProgress from "../components/JobProgress.vue";
 import { useJobRunner, isActive } from "../composables/jobRunner.js";
 
-const { job, run: runJob, cancel } = useJobRunner();
+const { job, run: runJob, runRemote, cancel } = useJobRunner();
+const remoteUrl = ref("");
+const remoteBranch = ref("");
 
 const folders = ref([]);
 const newRoot = ref("");
@@ -137,6 +152,20 @@ function track() {
     if (!j) return "Cancelled.";
     newRoot.value = "";
     return "Folder tracked and baseline created.";
+  });
+}
+
+function trackRemote() {
+  const url = remoteUrl.value.trim();
+  if (!url) return;
+  run(async () => {
+    const j = await runRemote(url, remoteBranch.value.trim());
+    if (j.status === "CANCELLED") throw new Error("Cancelled. Nothing was changed.");
+    if (j.status === "FAILED") throw new Error(j.message);
+    if (j.result && j.result.success === false) throw new Error(j.result.message);
+    remoteUrl.value = "";
+    remoteBranch.value = "";
+    return "Repository cloned and baseline created.";
   });
 }
 

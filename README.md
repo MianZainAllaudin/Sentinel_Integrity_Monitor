@@ -246,7 +246,27 @@ incoming-webhook URL, and press **Send test message**.
 - Alerts are off for runs that use `--state-dir` explicitly, and during tests
   (`SENTINEL_DISABLE_ALERTS=1`).
 
-### Run the backend at sign-in
+### Remote Repositories
+
+Sentinel can monitor a Git repository on a remote host (GitHub, GitLab, ...), not only local folders.
+
+```
+sentinel init   https://github.com/owner/repo --branch main
+sentinel verify https://github.com/owner/repo --branch main
+sentinel accept https://github.com/owner/repo --branch main
+```
+
+The dashboard does the same from **Tracked Folders > Remote repository URL**.
+
+How it works: Sentinel keeps a local copy of the branch under `<state dir>/remotes/`. Before each verify it fetches the branch and resets the copy to the remote head, then compares files against the signed baseline, so files changed, added or deleted on the remote are reported like any other change (alerts, history and the daily check apply too). If the baseline commit is no longer an ancestor of the branch head, the branch history was rewritten (for example a force-push) and the scan reports `HISTORY_REWRITTEN`. Accepting changes (or re-baselining) records the new commit.
+
+* Only `https://` URLs are accepted. Git must be installed and on `PATH`.
+* **Private GitHub repositories:** create a read-only fine-grained token (Contents: read) and set `SENTINEL_GITHUB_TOKEN` before starting the backend or CLI. The token is read only from the environment, sent only to github.com through git's environment (never on a command line), removed from error messages and never stored.
+* The repository's own `.sentinelignore` is **not** used for remotes, so a commit cannot hide files from monitoring. `.git/` is skipped.
+* Git hooks, credential helpers and LFS filters are disabled for these operations. LFS files are monitored as their pointer files.
+* Limits: large repositories are cloned without a size prompt; only one branch is watched per entry; checks run only while the backend is open (or when you run the CLI).
+
+## Run the backend at sign-in
 
 Windows Task Scheduler can start the backend whenever you log in, so the daily check keeps running.
 In a Command Prompt (adjust the path):

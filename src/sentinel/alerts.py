@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
+from . import remote as remote_mod
 from .core.models import ScanResult
 from .reporting.webhook import PROVIDERS, send_webhook_alert, send_test_alert, validate_webhook_url
 
@@ -155,7 +156,7 @@ def notify_scan(settings: Any, result: ScanResult) -> List[Dict[str, str]]:
         return []  # already alerted for exactly this set of changes
     records: List[Dict[str, str]] = []
     for provider, url in urls.items():
-        outcome = send_webhook_alert(result, provider, url)
+        outcome = send_webhook_alert(result, provider, url, label=remote_mod.label(Path(settings.state_dir)))
         records.append({"channel": provider, "success": outcome["success"], "code": outcome["code"], "message": outcome["message"]})
     if any(r["success"] for r in records):
         try:

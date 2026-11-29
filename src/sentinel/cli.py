@@ -15,6 +15,7 @@ from typing import Any, Dict, Optional, Sequence
 import uuid
 
 from . import __version__, application
+from . import remote as remote_mod
 from . import tracking
 from .config.settings import AppSettings, OperationResult
 from .core.estimate import assess_estimate, estimate_directory
@@ -90,6 +91,13 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"File hashing chunk size in bytes (default: {DEFAULT_CHUNK_SIZE}).",
     )
     common_parser.add_argument(
+        "--branch",
+        dest="branch",
+        default="",
+        metavar="NAME",
+        help="Branch to monitor when the target is a repository URL (default: the repository's default branch).",
+    )
+    common_parser.add_argument(
         "--no-default-ignores",
         dest="no_default_ignores",
         action="store_true",
@@ -128,7 +136,7 @@ def build_parser() -> argparse.ArgumentParser:
         "root_path",
         nargs="?",
         default=".",
-        help="Target directory to monitor (default: current directory).",
+        help="Directory to monitor, or an https:// repository URL (default: current directory).",
     )
     init_parser.add_argument(
         "-y",
@@ -147,7 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
         "root_path",
         nargs="?",
         default=".",
-        help="Target directory to verify (default: current directory).",
+        help="Directory to verify, or the https:// URL of a tracked repository (default: current directory).",
     )
     verify_parser.add_argument(
         "--json-out",
@@ -408,6 +416,29 @@ def _confirm_large_folder(args: argparse.Namespace, root: Path, settings: AppSet
     return answer.strip().lower() in ("y", "yes")
 
 
+def _resolve_remote_root(args: argparse.Namespace, raw_url: str, base_state_dir: Path):
+    """Map a repository URL to its local mirror folder (cloning it for ``init``)."""
+    url = remote_mod.validate_remote_url(raw_url)
+    branch = remote_mod.validate_branch(getattr(args, "branch", ""))
+    if args.command == "init":
+        if not remote_mod.git_available():
+            raise remote_mod.RemoteError("GIT_NOT_FOUND", "Git is not installed or not on PATH.")
+        print(f"Cloning {url} (this can take a while for big repositories)...", file=sys.stderr)
+        mirror, actual, commit = remote_mod.ensure_mirror(base_state_dir, url, branch)
+        state = tracking.state_dir_for(base_state_dir, mirror)
+        state.mkdir(parents=True, exist_ok=True)
+        remote_mod.write_remote_files(state, url, actual, commit)
+        return mirror, {"url": url, "branch": actual}
+    mirror = remote_mod.mirror_dir(base_state_dir, url, branch)
+    info = remote_mod.load_remote(tracking.state_dir_for(base_state_dir, mirror))
+    if not (mirror / ".git").is_dir() or info is None:
+        raise remote_mod.RemoteError(
+            "REMOTE_NOT_TRACKED",
+            f"This repository is not tracked yet. Run: sentinel init {url}" + (f" --branch {branch}" if branch else ""),
+        )
+    return mirror, {"url": url, "branch": info["branch"]}
+
+
 def _run_command(args: argparse.Namespace, root: Path, settings: AppSettings) -> int:
     """Dispatch the parsed subcommand to the shared application service layer."""
     use_json = bool(getattr(args, "json", False))
@@ -483,8 +514,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         _emit_error("INVALID_ROOT_PATH", "Root path must not be empty.", use_json=use_json)
         return EXIT_ERROR
 
+    is_remote_target = remote_mod.looks_like_url(str(raw_root))
     root = Path(raw_root)
-    if not root.exists() or not root.is_dir():
+    if not is_remote_target and (not root.exists() or not root.is_dir()):
         _emit_error(
             "INVALID_ROOT_PATH",
             f"Root path is not an existing directory: {root}",
@@ -496,16 +528,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         settings = build_settings_from_args(args)
         base_state_dir = settings.state_dir
         per_root = getattr(args, "state_dir", None) is None
+        remote_meta = None
+        if is_remote_target:
+            if not per_root:
+                raise ValueError("--state-dir cannot be combined with a repository URL.")
+            root, remote_meta = _resolve_remote_root(args, str(raw_root), base_state_dir)
         if per_root:
             # Same per-folder state the dashboard uses, so the two never disagree.
             settings = tracking.settings_for_root(settings, root)
         code = _run_command(args, root, settings)
         if per_root and args.command == "init" and code == EXIT_CLEAN:
             try:
-                tracking.track_folder(base_state_dir, root)
+                tracking.track_folder(base_state_dir, root, remote=remote_meta)
             except OSError:
                 pass  # registry is a convenience for the dashboard; init itself succeeded
         return code
+    except remote_mod.RemoteError as exc:
+        _emit_error(exc.code, exc.message, use_json=use_json)
+        return EXIT_ERROR
     except NotImplementedError as exc:
         detail = str(exc).strip()
         message = (

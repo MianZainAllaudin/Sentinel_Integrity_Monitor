@@ -55,6 +55,19 @@ async function run(kind, root) {
   }
 }
 
+// Clones a remote repository and baselines it, following the job like any other.
+async function runRemote(url, branch) {
+  running.value = true;
+  job.value = null;
+  try {
+    const res = await api.addRemote(url, branch);
+    job.value = res.data;
+    return await new Promise((resolve, reject) => follow(res.data.id, resolve, reject));
+  } finally {
+    running.value = false;
+  }
+}
+
 // Optionally saves the unchecked folders as ignore rules first, then starts the job.
 async function confirmLarge(ignoreFolders = []) {
   const w = largeWarning.value;
@@ -81,5 +94,5 @@ async function cancel() {
 }
 
 export function useJobRunner() {
-  return { job, running, checking, largeWarning, run, cancel, confirmLarge, dismissLarge };
+  return { job, running, checking, largeWarning, run, runRemote, cancel, confirmLarge, dismissLarge };
 }

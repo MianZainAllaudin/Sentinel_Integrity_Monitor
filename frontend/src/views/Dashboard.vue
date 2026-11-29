@@ -4,14 +4,16 @@
 
     <section class="card scan-panel">
       <div class="row">
-        <input v-model="root" list="tracked-folders" placeholder="Folder to monitor (e.g. C:/Projects/MyApp)" class="input" />
+        <input v-model="root" list="tracked-folders" placeholder="Folder or repository URL (C:/Projects/MyApp or https://github.com/owner/repo)" class="input" />
+        <input v-if="isUrl" v-model="branch" placeholder="Branch (default)" class="input" style="max-width: 170px; min-width: 120px" />
         <button :disabled="scanning" @click="pickerOpen = true" class="btn">Browse…</button>
-        <datalist id="tracked-folders"><option v-for="f in folders" :key="f.id" :value="f.root_path" /></datalist>
+        <datalist id="tracked-folders"><option v-for="f in folders" :key="f.id" :value="f.remote ? f.remote.url : f.root_path" /></datalist>
         <button :disabled="scanning || !root" @click="runScan" class="btn btn-primary">Verify</button>
         <button :disabled="scanning || !result || result.status !== 'CHANGED'" @click="openAccept" class="btn">Accept Changes</button>
         <button :disabled="scanning || !root" @click="initRoot" class="btn btn-ghost">Init Baseline</button>
       </div>
-      <p v-if="root" class="hint">Each folder has its own baseline, audit log and history, stored outside the monitored folder and shared with the command line.</p>
+      <p v-if="isUrl" class="hint">Remote repository: Init clones the branch and takes the baseline; Verify pulls the branch and reports files changed on the remote. Private GitHub repositories need <code>SENTINEL_GITHUB_TOKEN</code> set before the backend starts.</p>
+      <p v-else-if="root" class="hint">Each folder has its own baseline, audit log and history, stored outside the monitored folder and shared with the command line.</p>
     </section>
 
     <FolderPicker v-if="pickerOpen" :start="root" @select="onPick" @close="pickerOpen = false" />
@@ -23,7 +25,13 @@
     <section v-if="result" class="card result-card">
       <div class="status-row">
         <span class="badge" :class="`badge-${result.status}`">{{ result.status }}</span>
-        <span class="meta">{{ result.root_path }} &middot; {{ result.completed_at }}</span>
+        <span class="meta">{{ remoteInfo ? remoteInfo.url : result.root_path }} &middot; {{ result.completed_at }}</span>
+      </div>
+      <div v-if="remoteInfo" class="remote-line">
+        <span class="badge badge-remote">remote &middot; {{ remoteInfo.branch }}</span>
+        <span class="meta">baseline commit <code>{{ short(remoteInfo.baseline_commit) }}</code>
+          <template v-if="remoteInfo.latest_commit && remoteInfo.latest_commit !== remoteInfo.baseline_commit"> &rarr; remote head <code>{{ short(remoteInfo.latest_commit) }}</code></template>
+          <template v-else> (up to date)</template></span>
       </div>
       <div class="summary">
         <div class="stat"><div class="val">{{ result.summary.added }}</div><div class="lab">Added</div></div>
@@ -56,7 +64,7 @@
     <div v-if="acceptOpen" class="overlay" @click.self="acceptOpen = false">
       <div class="dlg-body">
         <h2>Accept Changes</h2>
-        <p>Approve the current scan state as the new baseline for <strong>{{ root }}</strong>.</p>
+        <p>Approve the current scan state as the new baseline for <strong>{{ remoteInfo ? remoteInfo.url : root }}</strong>.</p>
         <div class="actions">
           <button @click="acceptOpen = false">Cancel</button>
           <button @click="doAccept" class="btn btn-primary">Accept</button>
@@ -73,8 +81,10 @@ import FolderPicker from "../components/FolderPicker.vue";
 import JobProgress from "../components/JobProgress.vue";
 import { useJobRunner, isActive } from "../composables/jobRunner.js";
 
-const { job, running: scanning, run, cancel } = useJobRunner();
+const { job, running: scanning, run, runRemote, cancel } = useJobRunner();
 const root = ref("");
+const branch = ref("");
+const isUrl = computed(() => /^(https?|ssh|git):\/\//i.test(root.value.trim()) || /^git@/i.test(root.value.trim()));
 const result = ref(null);
 const error = ref(null);
 const acceptOpen = ref(false);
@@ -98,6 +108,21 @@ async function loadFolders() {
 }
 onMounted(loadFolders);
 
+const short = (c) => (c ? c.slice(0, 7) : "—");
+
+// The tracked remote entry (local mirror) matching the URL typed in the box, if any.
+function findRemote() {
+  const url = root.value.trim().replace(/\/+$/, "").toLowerCase();
+  const b = branch.value.trim();
+  return folders.value.find((f) => f.remote && f.remote.url.toLowerCase() === url && (!b || f.remote.branch === b)) || null;
+}
+
+const remoteInfo = computed(() => {
+  if (!result.value) return null;
+  const f = folders.value.find((x) => x.root_path === result.value.root_path);
+  return f && f.remote ? f.remote : null;
+});
+
 function failMessage(j) {
   if (j.status === "CANCELLED") return "Cancelled. Nothing was changed.";
   if (j.status === "FAILED") return j.message;
@@ -108,13 +133,21 @@ async function runScan() {
   error.value = null;
   result.value = null;
   try {
-    const j = await run("verify", root.value);
+    let target = root.value;
+    if (isUrl.value) {
+      await loadFolders();
+      const f = findRemote();
+      if (!f) { error.value = "This repository is not tracked yet. Click Init Baseline to clone it and take the baseline."; return; }
+      target = f.root_path;
+    }
+    const j = await run("verify", target);
     if (!j) return;
     const problem = failMessage(j);
     if (problem) { error.value = problem; return; }
     const data = await api.scanDetail(j.result.scan_id);
     result.value = data.data;
     lastScanId.value = data.data.scan_id;
+    if (isUrl.value) await loadFolders();
   } catch (e) {
     error.value = e.message;
   }
@@ -123,7 +156,7 @@ async function runScan() {
 async function initRoot() {
   error.value = null;
   try {
-    const j = await run("init", root.value);
+    const j = isUrl.value ? await runRemote(root.value.trim(), branch.value.trim()) : await run("init", root.value);
     if (!j) return;
     const problem = failMessage(j);
     if (problem) { error.value = problem; return; }
@@ -150,6 +183,9 @@ async function doAccept() {
 </script>
 
 <style>
+.remote-line { display: flex; gap: 10px; align-items: center; margin: -4px 0 12px 0; flex-wrap: wrap; }
+.badge-remote { background: #0f766e; }
+.remote-line code { background: #f1f5f9; padding: 1px 4px; border-radius: 4px; }
 .page { max-width: 900px; margin: 0 auto; padding: 24px; }
 h1 { font-size: 1.5rem; margin: 0 0 16px 0; letter-spacing: -0.5px; }
 .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }

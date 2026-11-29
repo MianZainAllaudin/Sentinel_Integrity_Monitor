@@ -50,10 +50,13 @@ def settings_for_root(settings: Any, root: Path) -> Any:
     """
     state_dir = state_dir_for(settings.state_dir, root)
     state_dir.mkdir(parents=True, exist_ok=True)
-    return dataclasses.replace(
-        settings, state_dir=state_dir, baseline_path=None, audit_log_path=None,
-        alert_base_dir=Path(settings.state_dir),
-    )
+    changes = {"state_dir": state_dir, "baseline_path": None, "audit_log_path": None,
+               "alert_base_dir": Path(settings.state_dir)}
+    if (state_dir / "remote.json").is_file():
+        # A mirror of a remote repository: use only local ignore rules, never the repository's own.
+        from .remote import ensure_ignore_rules
+        changes["ignore_file"] = ensure_ignore_rules(state_dir)
+    return dataclasses.replace(settings, **changes)
 
 
 def _registry_path(base_state_dir: Path) -> Path:
@@ -99,8 +102,11 @@ def is_tracked(base_state_dir: Path, root: Path) -> bool:
     return get_tracked(base_state_dir, root_id(root)) is not None
 
 
-def track_folder(base_state_dir: Path, root: Path) -> Dict[str, Any]:
-    """Register ``root`` as tracked (idempotent) and return its entry."""
+def track_folder(base_state_dir: Path, root: Path, remote: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Register ``root`` as tracked (idempotent) and return its entry.
+
+    ``remote`` (``{"url", "branch"}``) marks the folder as the mirror of a remote repository.
+    """
     rid = root_id(root)
     with _LOCK:
         entries = _load(base_state_dir)
@@ -112,6 +118,8 @@ def track_folder(base_state_dir: Path, root: Path) -> Dict[str, Any]:
             "root_path": Path(root).expanduser().resolve().as_posix(),  # same form as scan results
             "added_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
+        if remote:
+            entry["remote"] = {"url": remote["url"], "branch": remote["branch"]}
         entries.append(entry)
         _save(base_state_dir, entries)
         return entry

@@ -5,6 +5,7 @@ import uuid
 import json
 from .config.settings import AppSettings, OperationResult
 from .core.models import ScanResult, ScanError, ChangeRecord, FileSnapshot, BaselineData, scan_result_to_dict
+from . import remote as remote_mod
 from .alerts import notify_scan
 from .history import record_scan
 from .core.scanner import scan_directory
@@ -36,6 +37,26 @@ def _alert(settings: AppSettings, result: ScanResult) -> None:
         pass  # alerting is best effort; it must never break a scan
 
 
+def _sync_remote(root: Path, settings: AppSettings) -> list:
+    """Bring a remote repository's mirror to the branch head; returns extra scan errors."""
+    if remote_mod.load_remote(settings.state_dir) is None:
+        return []
+    try:
+        res = remote_mod.sync_mirror(root, settings.state_dir)
+    except remote_mod.RemoteError as exc:
+        return [ScanError(code=exc.code, path=None, message=exc.message)]
+    _audit(settings, "REMOTE_SYNC", None, {
+        "old_commit": res["old"], "new_commit": res["new"], "history_rewritten": res["rewritten"],
+    })
+    if res["rewritten"]:
+        return [ScanError(
+            code="HISTORY_REWRITTEN", path=None,
+            message=(f"The branch history was rewritten (force-push?): baseline commit {str(res['old'])[:10]} "
+                     f"is not an ancestor of the new head {str(res['new'])[:10]}."),
+        )]
+    return []
+
+
 def _record_history(settings: AppSettings, result: ScanResult) -> None:
     try:
         record_scan(settings.state_dir, scan_result_to_dict(result))
@@ -51,6 +72,14 @@ def _scan(root: Path, settings: AppSettings, progress=None, cancel=None):
 
 
 def initialize(root: Path, settings: AppSettings, progress=None, cancel=None) -> OperationResult:
+    if remote_mod.load_remote(settings.state_dir) is not None:
+        try:
+            remote_mod.sync_mirror(root, settings.state_dir)
+        except remote_mod.RemoteError as exc:
+            return OperationResult(
+                operation="INIT", success=False, root_path=str(root),
+                completed_at=datetime.now(timezone.utc).isoformat(), message=f"{exc.code}: {exc.message}",
+            )
     snapshots, errors = _scan(root, settings, progress, cancel)
     baseline = build_baseline(root, snapshots)
     envelope = sign_baseline(baseline, settings.hmac_key)
@@ -60,6 +89,7 @@ def initialize(root: Path, settings: AppSettings, progress=None, cancel=None) ->
         settings.audit_log_path or (settings.state_dir / "audit.jsonl"),
         "INIT", None, {"status": "INITIALIZED"},
     )
+    remote_mod.record_baseline(settings.state_dir)
     return OperationResult(
         operation="INIT",
         success=True,
@@ -107,8 +137,9 @@ def verify(root: Path, settings: AppSettings, progress=None, cancel=None) -> Sca
         _record_history(settings, bad)
         _alert(settings, bad)
         return bad
+    remote_errors = _sync_remote(root, settings)
     snapshots, errors = _scan(root, settings, progress, cancel)
-    result = compare_snapshots(baseline, snapshots, errors)
+    result = compare_snapshots(baseline, snapshots, list(errors) + remote_errors)
     result.scan_id = sid
     result.started_at = started_at
     result.completed_at = datetime.now(timezone.utc).isoformat()
@@ -155,6 +186,7 @@ def accept(root: Path, scan_id: str, settings: AppSettings) -> OperationResult:
         settings.audit_log_path or (settings.state_dir / "audit.jsonl"),
         "ACCEPT", scan_id, {"status": "ACCEPTED"},
     )
+    remote_mod.record_baseline(settings.state_dir)
     return OperationResult(
         operation="ACCEPT",
         success=True,

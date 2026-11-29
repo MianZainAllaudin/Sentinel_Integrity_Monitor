@@ -36,6 +36,7 @@ export const api = {
   jobs: () => request("/api/v1/jobs"),
   job: (id) => request("/api/v1/jobs/" + encodeURIComponent(id)),
   cancelJob: (id) => request("/api/v1/jobs/" + encodeURIComponent(id) + "/cancel", { method: "POST" }),
+  addRemote: (url, branch) => request("/api/v1/remotes", { method: "POST", body: JSON.stringify({ url, branch: branch || "" }) }),
   clearJobs: () => request("/api/v1/jobs", { method: "DELETE" }),
   alerts: () => request("/api/v1/alerts"),
   saveAlerts: (body) => request("/api/v1/alerts", { method: "PUT", body: JSON.stringify(body) }),
